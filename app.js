@@ -1,4 +1,4 @@
-import { Transcript, ask, topicRequest, songsRequest, matches } from './brain.js';
+import { Transcript, ask, topicRequest, songsRequest, matches, realQuote } from './brain.js';
 import * as sp from './spotify.js';
 import { Listener as BrowserListener, supported } from './listen.js';
 import { Listener as PhoneListener } from './listen-on-phone.js';
@@ -34,7 +34,7 @@ async function findSongs(topic, text) {
     const exact = await sp.searchTracks(`track:"${s.title}" artist:"${s.artist}"`);
     return exact.find(ok) || (await sp.searchTracks(`${s.title} ${s.artist}`)).find(ok);
   }));
-  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name, why: songs[i].why }]] : []))).values()];
+  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
   if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
   return unique;
 }
@@ -43,7 +43,7 @@ async function play(next, position = 0) {
   switching = true;
   try {
     await sp.playSongs(next.songs.slice(position).map((s) => s.uri), cfg.device);
-    set = { topic: next.topic, songs: next.songs };
+    set = { topic: next.topic, trigger: next.trigger, songs: next.songs };
     nowUri = next.songs[position].uri;
     $('track').textContent = next.songs[position].name;
     pending = null;
@@ -75,9 +75,9 @@ async function poll() {
     if (p.item.uri !== pending.track || p.item.duration_ms - p.progress_ms < 5000) await play(pending);
   } else if (set && !busy && nowUri === set.songs.at(-1).uri) {
     await work(async () => { // last song of the set: line up more on the same topic
-      const { topic } = set;
-      const songs = await findSongs(topic, '');
-      if (!pending && set?.topic === topic) await line({ topic, songs });
+      const { topic, trigger } = set;
+      const songs = await findSongs(topic, listening ? transcript.recent() : '');
+      if (!pending && set?.topic === topic) await line({ topic, trigger, songs });
     });
   }
 }
@@ -99,7 +99,7 @@ async function judge() {
     const r = await ask(cfg.claudeKey, topicRequest(text, pending?.topic || set?.topic));
     if (!r.change || locked || !listening) return;
     const songs = await findSongs(r.topic, text);
-    if (!locked && listening) await line({ topic: r.topic, songs }); // may have changed while we waited
+    if (!locked && listening) await line({ topic: r.topic, trigger: r.trigger, songs }); // may have changed while we waited
   });
 }
 
@@ -163,26 +163,32 @@ $('sayForm').onsubmit = guard(async (e) => {
   needSetup();
   if (busy) throw new Error('Still finding songs. Try again in a few seconds.');
   $('pending').textContent = 'Finding songs...';
-  try { await work(async () => play({ topic, songs: await findSongs(topic, '') })); $('say').value = ''; } finally { draw(); }
+  try { await work(async () => play({ topic, trigger: 'You typed this one in.', songs: await findSongs(topic, '') })); $('say').value = ''; } finally { draw(); }
 });
 
 function draw() {
   $('topic').textContent = set?.topic || 'Nothing yet';
   $('pending').textContent = pending ? `Next: ${pending.topic}, when this song ends` : '';
-  $('why').textContent = set?.songs.find((s) => s.uri === nowUri)?.why || '';
+  const current = set?.songs.find((s) => s.uri === nowUri);
+  $('trigger').textContent = set?.trigger || '';
+  $('nowHeard').textContent = current?.heard ? `Heard: “${current.heard}”` : '';
+  $('why').textContent = current?.why || '';
+  $('nextTrigger').textContent = pending && pending.topic !== set?.topic ? pending.trigger || '' : '';
   const list = pending || set;
   const state = JSON.stringify([list?.songs, !!pending, nowUri]);
   if (state === drawn) return; // rebuilding the list mid-tap would lose the tap
   drawn = state;
   $('songs').replaceChildren(...(list?.songs || []).map((s, i) => {
-    const li = document.createElement('li'), b = document.createElement('button'), why = document.createElement('div');
+    const li = document.createElement('li'), b = document.createElement('button'), heard = document.createElement('div'), why = document.createElement('div');
     b.className = 'link';
     b.textContent = `${s.name} - ${s.artist}`;
     b.setAttribute('aria-label', `Play ${b.textContent}`);
     b.onclick = guard(() => play(list, i));
+    heard.className = 'heard';
+    heard.textContent = s.heard ? `Heard: “${s.heard}”` : '';
     why.className = 'small';
     why.textContent = s.why || '';
-    li.append(b, why);
+    li.append(b, heard, why);
     li.classList.toggle('playing', !pending && s.uri === nowUri);
     return li;
   }));

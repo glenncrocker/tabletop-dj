@@ -20,8 +20,8 @@ globalThis.fetch = async (u, o = {}) => {
   if (u.includes('api/token')) return j({ access_token: 'A', refresh_token: 'R', expires_in: 360000 });
   if (u.includes('anthropic')) {
     const h = JSON.parse(o.body).model.includes('haiku'); asks[h ? 'h' : 's']++; n++;
-    const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}` }));
-    return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic } : { songs }) }] });
+    const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}`, heard: i === 1 ? 'Three four, five' : 'words nobody said' }));
+    return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic, trigger: `Talk of ${topic}` } : { songs }) }] });
   }
   if (u.includes('/search')) { const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
   if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[0], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
@@ -52,7 +52,8 @@ heard('[Music]'); ok('music tag ignored, newest piece sent', $('heard').textCont
 heard(''); speak(15, 0.0005); heard(''); const sent = worker.got.length; speak(60, 0.0005); ok('silence is not sent', worker.got.length === sent);
 await talk();
 ok('first topic plays at once, wrong artist dropped', plays.length === 1 && plays[0].length === 2 && $('topic').textContent === 'pirates');
-topic = 'space'; await talk(); ok('new topic waits', plays.length === 1 && $('pending').textContent.includes('space'));
+topic = 'space'; await talk(); ok('shows trigger and the real quote only', $('trigger').textContent === 'Talk of pirates' && $('songs').textContent.includes('Because 1') && $('nextTrigger').textContent === 'Talk of space' && $('nowHeard').textContent.includes('Three four, five') && !document.body.textContent.includes('nobody said'));
+ok('new topic waits', plays.length === 1 && $('pending').textContent.includes('space'));
 playing = false; progress = 198000; await step(5000); ok('paused: does not start', plays.length === 1);
 playing = true; await step(5000); ok('switches at song end', plays.length === 2 && $('topic').textContent === 'space');
 change = false; const s = asks.s; await talk(); ok('no change: no song call', asks.s === s && plays.length === 2);

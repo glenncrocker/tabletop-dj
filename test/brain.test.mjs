@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Transcript, matches, parseReply, songsRequest } from '../brain.js';
+import { Transcript, matches, parseReply, songsRequest, realQuote } from '../brain.js';
 
 test('transcript forgets after two minutes', () => {
   const t = new Transcript();
@@ -26,4 +26,12 @@ test('reply skips thinking blocks and refuses unfinished answers', () => {
 test('song request carries taste and what was already suggested', () => {
   const m = songsRequest('pirates', '', { taste: 'no country', used: ['A - B'] }).messages[0].content;
   assert.match(m, /no country/); assert.match(m, /A - B/); assert.doesNotMatch(m, /<transcript>/);
+});
+test('keeps quotes that were heard, drops invented or partial-word ones', () => {
+  const t = "we should rob the train\nI've got two sheep";
+  assert.equal(realQuote('"We should rob the train,"', t), 'We should rob the train,');
+  assert.equal(realQuote('rob the train I’ve got', t), 'rob the train I’ve got');
+  assert.equal(realQuote('rob the bank', t), '');
+  assert.equal(realQuote('rob the tr', t), '');
+  assert.equal(realQuote('', t), '');
 });

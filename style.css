@@ -21,6 +21,9 @@ label.check { display: flex; gap: 10px; align-items: center; }
 input[type=checkbox] { width: 22px; height: 22px; }
 #songs { padding-left: 24px; }
 #songs li { margin: 12px 0; }
+#track { margin-top: 14px; color: #eee4d8; font-weight: 600; }
+#pending { margin-top: 14px; color: #f0b45a; }
+.heard { font-size: 15px; color: #f0d3a4; }
 #why { font-style: italic; margin: 6px 0; }
 button.link { background: none; padding: 4px 0; border-radius: 0; text-align: left; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 #songs .playing { color: #f0b45a; font-weight: 600; }

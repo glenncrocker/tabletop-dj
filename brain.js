@@ -28,8 +28,9 @@ export function topicRequest(text, current) {
     output_config: { effort: 'low', format: { type: 'json_schema', schema: object({
       change: { type: 'boolean', description: 'True only if the music should move to a new topic' },
       topic: { type: 'string', description: 'The topic or mood in 2 to 6 words' },
+      trigger: { type: 'string', description: 'What was said that points to this topic, in one or two sentences of at most 35 words' },
     }) } },
-    system: 'You help pick music for a board game night. You get a rough speech-to-text transcript of the last two minutes, oldest first. It has errors, people talking over each other, and sometimes lyrics from the music that is playing.\n\nDecide whether the table has moved to a topic or mood worth new music: something in the game, a story, a place, a film, a hobby, a big moment. Set change to false for a stray word, for routine talk about turns and rules, or when it is still close to the current topic. If there is no current topic, set change to true and use the best topic you can find. Weigh the latest lines most.',
+    system: 'You help pick music for a board game night. You get a rough speech-to-text transcript of the last two minutes, oldest first. It has errors, people talking over each other, and sometimes lyrics from the music that is playing.\n\nDecide whether the table has moved to a topic or mood worth new music: something in the game, a story, a place, a film, a hobby, a big moment. Set change to false for a stray word, for routine talk about turns and rules, or when it is still close to the current topic. If there is no current topic, set change to true and use the best topic you can find. Weigh the latest lines most. In trigger, be specific about what people were discussing and how it led to the topic, for example which game event, story or joke. Do not guess who said it.',
     messages: [{ role: 'user', content: `Current topic: ${current || 'none'}\n\n<transcript>\n${text}\n</transcript>` }],
   };
 }
@@ -41,9 +42,10 @@ export function songsRequest(topic, text, { taste, used }) {
     max_tokens: 4000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema: object({
       songs: { type: 'array', items: object({ title: { type: 'string' }, artist: { type: 'string' },
+        heard: { type: 'string', description: 'The words in the transcript that led to this song: 3 to 15 words in a row, copied exactly. Empty if there is no transcript or no particular line' },
         why: { type: 'string', description: 'Why this song, in one sentence of at most 20 words' } }) },
     }) } },
-    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.\n\nFor each song, say why you picked it, as a DJ with a dry sense of humour would tell the table. Name the actual link: what someone said, or what in the song fits. When there is a transcript, point to the moment that prompted it, but do not invent things people said. Keep it kind, and do not quote lyrics.',
+    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.\n\nFor each song, say why you picked it, as a DJ with a dry sense of humour would tell the table. Name the actual link: what someone said, or what in the song fits. When there is a transcript, draw on different moments in it across the 8 songs, put the words that prompted each one in heard, and make why explain the leap from those words to the song. Do not invent things people said. Keep it kind, and do not quote lyrics.',
     messages: [{ role: 'user', content: [
       `Topic: ${topic}`,
       taste && `The host's music preferences: ${taste}`,
@@ -73,6 +75,13 @@ export async function ask(key, request) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Claude: ${body.error?.message || res.status}`);
   return parseReply(body);
+}
+
+// Claude's quote, only if those words really are in the transcript.
+const plain = (s) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim()} `;
+export function realQuote(quote, text) {
+  const q = plain(quote || '');
+  return q.trim() && plain(text || '').includes(q) ? quote.trim().replace(/^["'“”]+|["'“”]+$/g, '') : '';
 }
 
 // Is this search result really the song we asked for, not a random near miss?
