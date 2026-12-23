@@ -26,6 +26,11 @@
       <button id="lock" class="quiet" aria-pressed="false">Keep this topic</button>
       <button id="skip" class="quiet">Skip song</button>
     </div>
+    <form id="themeForm">
+      <label for="theme">Tonight's theme (optional)</label>
+      <div class="row"><input id="theme" placeholder="Christmas music" autocomplete="off" enterkeyhint="done"><button class="quiet">Set</button><button type="button" id="clearTheme" class="quiet" hidden>Clear</button></div>
+      <p id="themeNote" class="small" role="status"></p>
+    </form>
     <form id="sayForm" class="row"><input id="say" placeholder="Or type a topic: haunted pirate ship" autocomplete="off"><button class="quiet">Go</button></form>
     <ol id="songs"></ol>
     <details open><summary>What it hears</summary><p id="status" class="small">Mic off</p><p id="heard"></p></details>

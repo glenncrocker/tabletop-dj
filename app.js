@@ -8,7 +8,7 @@ const STORE = 'tabletop-dj';
 const READ_EVERY = 30000; // how often the conversation is judged
 const MIN_WORDS = 8; // ...but only if this many new words were heard
 
-let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', taste: '', clean: false };
+let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', theme: '', taste: '', clean: false };
 try { cfg = { ...cfg, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { /* use defaults */ }
 cfg.clientId ||= 'c4eab5e8bfe747d1beab9b05affb6e1d'; // public by design: PKCE has no secret
 const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
@@ -18,6 +18,7 @@ let set = null; // { topic, songs } playing now
 let pending = null; // { topic, songs, track } waiting for the song to end
 let nowUri = '', used = [];
 let locked = false, listening = false, busy = false, switching = false;
+let rethink = false; // the theme changed, so find new songs for the topic
 let drawn = '', lastRead = 0, lastPoll = 0, wakeLock = null;
 
 function say(text) { $('msg').textContent = text || ''; $('msg').hidden = !text; $('settingsMsg').textContent = text || ''; }
@@ -27,7 +28,7 @@ const background = (p) => p.catch((e) => say(e.message));
 // ---- Finding and playing songs ----
 
 async function findSongs(topic, text) {
-  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { taste: cfg.taste, used }));
+  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, used }));
   used = [...used, ...songs.map((s) => `${s.title} - ${s.artist}`)].slice(-120);
   const found = await Promise.all(songs.slice(0, 8).map(async (s) => {
     const ok = (t) => matches(s, t) && !(cfg.clean && t.explicit);
@@ -91,6 +92,27 @@ function needSetup() {
   if (!cfg.claudeKey) throw new Error('Add a Claude API key in Settings first.');
 }
 
+async function applyTheme() {
+  if (!rethink || busy) return;
+  rethink = false;
+  const now = pending || set;
+  if (!now) return;
+  $('themeNote').textContent = 'Finding songs that fit...';
+  try {
+    await work(async () => {
+      const songs = await findSongs(now.topic, listening ? transcript.recent() : '');
+      if ((pending || set)?.topic === now.topic) await line({ topic: now.topic, trigger: now.trigger, songs });
+    });
+  } finally { themeNote(); }
+}
+function themeNote() { $('themeNote').textContent = cfg.theme ? `Favouring: ${cfg.theme}` : ''; $('clearTheme').hidden = !cfg.theme; }
+function setTheme(theme) {
+  $('theme').value = theme;
+  if (theme === cfg.theme) return;
+  cfg.theme = theme; save(); themeNote();
+  rethink = sp.connected() && !!cfg.claudeKey;
+}
+
 async function judge() {
   if (busy || locked || Date.now() - lastRead < READ_EVERY || transcript.wordsSince(lastRead) < MIN_WORDS) return;
   lastRead = Date.now();
@@ -146,7 +168,7 @@ document.addEventListener('visibilitychange', () => {
   if (listener.resume) { if (!document.hidden) { listener.resume(); wake(); } return; }
   if (document.hidden) listener.stop(); else { listener.start(); wake(); }
 });
-setInterval(() => { background(poll()); if (listening) background(judge()); }, 1000);
+setInterval(() => { background(poll()); background(applyTheme()); if (listening) background(judge()); }, 1000);
 
 $('lock').onclick = () => {
   locked = !locked;
@@ -165,6 +187,12 @@ $('sayForm').onsubmit = guard(async (e) => {
   $('pending').textContent = 'Finding songs...';
   try { await work(async () => play({ topic, trigger: 'You typed this one in.', songs: await findSongs(topic, '') })); $('say').value = ''; } finally { draw(); }
 });
+
+$('themeForm').onsubmit = (e) => { e.preventDefault(); setTheme($('theme').value.trim()); $('theme').blur(); };
+$('theme').onchange = () => setTheme($('theme').value.trim());
+$('clearTheme').onclick = () => setTheme('');
+$('theme').value = cfg.theme;
+themeNote();
 
 function draw() {
   $('topic').textContent = set?.topic || 'Nothing yet';

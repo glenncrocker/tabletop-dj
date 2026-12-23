@@ -12,6 +12,7 @@ localStorage.setItem('tabletop-dj', JSON.stringify({ clientId: 'cid', claudeKey:
 
 let now = 1e12; Date.now = () => now;
 let item = null, progress = 1000, playing = false, n = 0, topic = 'pirates', change = true;
+let lastAsk = '';
 const plays = [], asks = { h: 0, s: 0 };
 globalThis.fetch = async (u, o = {}) => {
   u = String(u);
@@ -19,6 +20,7 @@ globalThis.fetch = async (u, o = {}) => {
   if (u.includes('api/token')) return j({ access_token: 'A', refresh_token: 'R', expires_in: 360000 });
   if (u.includes('anthropic')) {
     const h = JSON.parse(o.body).model.includes('haiku'); asks[h ? 'h' : 's']++; n++;
+    if (!h) lastAsk = JSON.parse(o.body).messages[0].content;
     const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}`, heard: i === 1 ? 'Three four, five' : 'words nobody said' }));
     return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic, trigger: `Talk of ${topic}` } : { songs }) }] });
   }
@@ -55,6 +57,11 @@ ok('typed topic plays at once', plays.length === 4 && $('topic').textContent ===
 ok('reason shown for the current song and in the list', $('why').textContent === 'Because 1' && $('songs').children[1].textContent.includes('Because 2'));
 $('songs').children[1].querySelector('button').click(); await z();
 ok('tapping a title plays it', plays.length === 5 && item.uri === plays[3][1] && $('why').textContent === 'Because 2' && $('songs').children[1].className === 'playing');
+ok('no theme sent when none is set', !lastAsk.includes('Theme for the night'));
+$('theme').value = ' Christmas '; $('themeForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await step(1000); await z(80);
+ok('theme finds new songs for the same topic', lastAsk.includes('Theme for the night: Christmas') && lastAsk.includes('Topic: robots') && $('pending').textContent.includes('robots') && plays.length === 5);
+ok('theme shown and saved', $('themeNote').textContent === 'Favouring: Christmas' && JSON.parse(localStorage.getItem('tabletop-dj')).theme === 'Christmas');
+$('clearTheme').click(); await step(1000); await z(80); ok('theme clears', !lastAsk.includes('Theme for the night') && $('clearTheme').hidden && $('theme').value === '');
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('claudeKey').value = ' new-key '; $('claudeKey').dispatchEvent(new w.Event('input'));
 ok('key saved as typed', JSON.parse(localStorage.getItem('tabletop-dj')).claudeKey === 'new-key' && $('keySaved').textContent.startsWith('Saved'));

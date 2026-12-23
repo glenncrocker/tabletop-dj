@@ -36,7 +36,7 @@ export function topicRequest(text, current) {
 }
 
 // Runs only when new songs are needed, so it uses a model with better music knowledge.
-export function songsRequest(topic, text, { taste, used }) {
+export function songsRequest(topic, text, { theme, taste, used }) {
   return {
     model: 'claude-sonnet-5-5',
     max_tokens: 4000,
@@ -45,9 +45,10 @@ export function songsRequest(topic, text, { taste, used }) {
         heard: { type: 'string', description: 'The words in the transcript that led to this song: 3 to 15 words in a row, copied exactly. Empty if there is no transcript or no particular line' },
         why: { type: 'string', description: 'Why this song, in one sentence of at most 20 words' } }) },
     }) } },
-    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.\n\nFor each song, say why you picked it, as a DJ with a dry sense of humour would tell the table. Name the actual link: what someone said, or what in the song fits. When there is a transcript, draw on different moments in it across the 8 songs, put the words that prompted each one in heard, and make why explain the leap from those words to the song. Do not invent things people said. Keep it kind, and do not quote lyrics.',
+    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.\n\nFor each song, say why you picked it, as a DJ with a dry sense of humour would tell the table. Name the actual link: what someone said, or what in the song fits. When there is a transcript, draw on different moments in it across the 8 songs, put the words that prompted each one in heard, and make why explain the leap from those words to the song. Do not invent things people said.\n\nThe host may set a theme for the night. If so, songs that fit both the theme and the topic are the best picks: look hard for them, including clever or loose links to the topic, and put them first. Aim for at least 6 of the 8 to fit the theme. Use a song outside the theme only when its link to the topic is too good to miss. In why, explain the link to the conversation, not just the theme. Keep it kind, and do not quote lyrics.',
     messages: [{ role: 'user', content: [
       `Topic: ${topic}`,
+      theme && `Theme for the night: ${theme}`,
       taste && `The host's music preferences: ${taste}`,
       used.length && `Already suggested tonight, so pick others:\n${used.join('\n')}`,
       text && `What was said, as rough speech-to-text:\n<transcript>\n${text}\n</transcript>`,
