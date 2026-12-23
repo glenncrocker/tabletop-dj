@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Transcript, matches, parseReply, songsRequest } from '../brain.js';
+
+test('transcript forgets after two minutes', () => {
+  const t = new Transcript();
+  t.add('old words', 0); t.add('new words here', 121000);
+  assert.equal(t.recent(121000), 'new words here');
+  assert.equal(t.wordsSince(1), 3);
+});
+const track = (name, ...artists) => ({ name, artists: artists.map((name) => ({ name })) });
+test('accepts the right song despite remasters, accents and "The"', () => {
+  assert.ok(matches({ title: 'Come Sail Away', artist: 'Styx' }, track('Come Sail Away - Remastered', 'Styx')));
+  assert.ok(matches({ title: 'Déjà Vu', artist: 'Beyoncé' }, track('Deja Vu (feat. JAY-Z)', 'Beyonce', 'JAY-Z')));
+  assert.ok(matches({ title: 'Help!', artist: 'Beatles' }, track('Help!', 'The Beatles')));
+});
+test('rejects covers and different songs', () => {
+  assert.ok(!matches({ title: 'Thriller', artist: 'Michael Jackson' }, track('Thriller', 'Kidz Band')));
+  assert.ok(!matches({ title: 'Thriller', artist: 'Michael Jackson' }, track('Bad', 'Michael Jackson')));
+});
+test('reply skips thinking blocks and refuses unfinished answers', () => {
+  const content = [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"change":true}' }];
+  assert.equal(parseReply({ stop_reason: 'end_turn', content }).change, true);
+  assert.throws(() => parseReply({ stop_reason: 'refusal', content: [] }));
+});
+test('song request carries taste and what was already suggested', () => {
+  const m = songsRequest('pirates', '', { taste: 'no country', used: ['A - B'] }).messages[0].content;
+  assert.match(m, /no country/); assert.match(m, /A - B/); assert.doesNotMatch(m, /<transcript>/);
+});

@@ -1,0 +1,193 @@
+import { Transcript, ask, topicRequest, songsRequest, matches } from './brain.js';
+import * as sp from './spotify.js';
+import { Listener, supported } from './listen.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'tabletop-dj';
+const READ_EVERY = 30000; // how often the conversation is judged
+const MIN_WORDS = 8; // ...but only if this many new words were heard
+
+let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', taste: '', clean: false };
+try { cfg = { ...cfg, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { /* use defaults */ }
+const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
+
+const transcript = new Transcript();
+let set = null; // { topic, songs } playing now
+let pending = null; // { topic, songs, track } waiting for the song to end
+let nowUri = '', used = [];
+let locked = false, listening = false, busy = false, switching = false;
+let lastRead = 0, lastPoll = 0, wakeLock = null;
+
+function say(text) { $('msg').textContent = text || ''; $('msg').hidden = !text; $('settingsMsg').textContent = text || ''; }
+const guard = (fn) => async (...a) => { try { say(''); await fn(...a); } catch (e) { say(e.message || String(e)); } };
+const background = (p) => p.catch((e) => say(e.message));
+
+// ---- Finding and playing songs ----
+
+async function findSongs(topic, text) {
+  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { taste: cfg.taste, used }));
+  used = [...used, ...songs.map((s) => `${s.title} - ${s.artist}`)].slice(-120);
+  const found = await Promise.all(songs.slice(0, 8).map(async (s) => {
+    const ok = (t) => matches(s, t) && !(cfg.clean && t.explicit);
+    const exact = await sp.searchTracks(`track:"${s.title}" artist:"${s.artist}"`);
+    return exact.find(ok) || (await sp.searchTracks(`${s.title} ${s.artist}`)).find(ok);
+  }));
+  const unique = [...new Map(found.filter(Boolean).map((t) => [t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name }])).values()];
+  if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
+  return unique;
+}
+
+async function play(next) {
+  switching = true;
+  try {
+    await sp.playSongs(next.songs.map((s) => s.uri), cfg.device);
+    set = { topic: next.topic, songs: next.songs };
+    nowUri = next.songs[0].uri;
+    pending = null;
+  } finally { switching = false; }
+  lastPoll = Date.now() - 13000; // refresh the track name in a couple of seconds
+  draw();
+}
+
+async function line(next) {
+  if (cfg.when === 'now' && next.topic !== set?.topic) return play(next);
+  const p = await sp.player();
+  if (!set && !p?.is_playing) return play(next);
+  pending = { ...next, track: p?.item?.uri };
+  draw();
+}
+
+// Follows the player, and makes a waiting change as the song runs out.
+async function poll() {
+  if (!sp.connected() || document.hidden || switching) return;
+  if (Date.now() - lastPoll < (pending ? 4000 : 15000)) return;
+  lastPoll = Date.now();
+  const p = await sp.player();
+  if (switching) return;
+  nowUri = p?.item?.linked_from?.uri || p?.item?.uri || '';
+  $('track').textContent = p?.item ? `${p.is_playing ? '' : 'Paused: '}${p.item.name}` : '';
+  draw();
+  if (!p?.is_playing || !p.item) return; // someone paused: don't start music on them
+  if (pending) {
+    if (p.item.uri !== pending.track || p.item.duration_ms - p.progress_ms < 5000) await play(pending);
+  } else if (set && !busy && nowUri === set.songs.at(-1).uri) {
+    await work(async () => { // last song of the set: line up more on the same topic
+      const { topic } = set;
+      const songs = await findSongs(topic, '');
+      if (!pending && set?.topic === topic) await line({ topic, songs });
+    });
+  }
+}
+
+// ---- Listening and judging ----
+
+async function work(fn) { busy = true; try { await fn(); } finally { busy = false; } }
+
+function needSetup() {
+  if (!sp.connected()) throw new Error('Connect Spotify in Settings first.');
+  if (!cfg.claudeKey) throw new Error('Add a Claude API key in Settings first.');
+}
+
+async function judge() {
+  if (busy || locked || Date.now() - lastRead < READ_EVERY || transcript.wordsSince(lastRead) < MIN_WORDS) return;
+  lastRead = Date.now();
+  await work(async () => {
+    const text = transcript.recent();
+    const r = await ask(cfg.claudeKey, topicRequest(text, pending?.topic || set?.topic));
+    if (!r.change || locked || !listening) return;
+    const songs = await findSongs(r.topic, text);
+    if (!locked && listening) await line({ topic: r.topic, songs }); // may have changed while we waited
+  });
+}
+
+const listener = new Listener({
+  onText: (t) => { transcript.add(t); showHeard(); },
+  onInterim: (t) => showHeard(t),
+  onStatus: (t, fatal) => { $('status').textContent = t; if (fatal) { setListening(false); say(t); } },
+});
+function showHeard(interim = '') { $('heard').textContent = (transcript.recent().slice(-300) + ' ' + interim).trim(); }
+
+function setListening(on) {
+  listening = on;
+  $('listen').textContent = on ? 'Stop listening' : 'Start listening';
+  $('listen').classList.toggle('on', on);
+  if (on) wake(); else { wakeLock?.release().catch(() => {}); wakeLock = null; }
+}
+async function wake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* screen may sleep */ } }
+
+$('listen').onclick = () => {
+  say('');
+  if (listening) {
+    listener.stop(); transcript.clear(); pending = null; showHeard(); setListening(false);
+    $('status').textContent = 'Mic off'; draw();
+    return;
+  }
+  if (!supported) return say('This browser has no speech recognition. On iPhone, use Safari.');
+  try { needSetup(); } catch (e) { return say(e.message); }
+  lastRead = Date.now();
+  setListening(true);
+  listener.start(); // must run directly in the tap for iPhone to allow the mic
+};
+document.addEventListener('visibilitychange', () => {
+  if (!listening) return;
+  if (document.hidden) listener.stop(); else { listener.start(); wake(); }
+});
+setInterval(() => { background(poll()); if (listening) background(judge()); }, 1000);
+
+$('lock').onclick = () => {
+  locked = !locked;
+  if (locked && pending?.topic !== set?.topic) pending = null;
+  $('lock').setAttribute('aria-pressed', locked);
+  $('lock').textContent = locked ? 'Keeping topic' : 'Keep this topic';
+  draw();
+};
+$('skip').onclick = guard(async () => { if (pending) await play(pending); else await sp.skip(cfg.device); lastPoll = Date.now() - 13000; });
+$('sayForm').onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const topic = $('say').value.trim();
+  if (!topic) return;
+  needSetup();
+  if (busy) throw new Error('Still finding songs. Try again in a few seconds.');
+  $('pending').textContent = 'Finding songs...';
+  try { await work(async () => play({ topic, songs: await findSongs(topic, '') })); $('say').value = ''; } finally { draw(); }
+});
+
+function draw() {
+  $('topic').textContent = set?.topic || 'Nothing yet';
+  $('pending').textContent = pending ? `Next: ${pending.topic}, when this song ends` : '';
+  $('songs').replaceChildren(...((pending || set)?.songs || []).map((s) => {
+    const li = document.createElement('li');
+    li.textContent = `${s.name} - ${s.artist}`;
+    li.classList.toggle('playing', !pending && s.uri === nowUri);
+    return li;
+  }));
+}
+
+// ---- Settings ----
+
+async function loadDevices() {
+  const list = await sp.devices();
+  const sel = $('device');
+  sel.replaceChildren(new Option('Whatever is active', ''), ...list.map((d) => new Option(d.name, d.id)));
+  if (cfg.device && !list.some((d) => d.id === cfg.device)) sel.append(new Option('Saved device (offline)', cfg.device));
+  sel.value = cfg.device;
+}
+$('openSettings').onclick = guard(async () => { $('settings').showModal(); if (sp.connected()) await loadDevices(); });
+$('closeSettings').onclick = () => $('settings').close();
+$('redirect').textContent = sp.REDIRECT;
+for (const k of ['clientId', 'claudeKey', 'device', 'when', 'taste']) {
+  $(k).value = cfg[k];
+  $(k).onchange = () => { cfg[k] = $(k).value.trim(); save(); };
+}
+$('clean').checked = cfg.clean;
+$('clean').onchange = () => { cfg.clean = $('clean').checked; save(); };
+$('connect').onclick = guard(async () => {
+  cfg.clientId = $('clientId').value.trim(); save();
+  if (!cfg.clientId) throw new Error('Paste your Spotify Client ID first.');
+  await sp.login(cfg.clientId);
+});
+$('refreshDevices').onclick = guard(loadDevices);
+
+draw();
+guard(async () => { await sp.finishLogin(); if (!sp.connected() || !cfg.claudeKey) say('Open Settings to finish setting up.'); })()
+  .then(() => { $('connect').textContent = sp.connected() ? 'Reconnect Spotify' : 'Connect Spotify'; });

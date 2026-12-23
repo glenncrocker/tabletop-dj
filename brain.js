@@ -1,0 +1,83 @@
+// Works out what the table is talking about, and which songs suit it.
+
+const WINDOW_MS = 120000;
+
+export class Transcript {
+  constructor() { this.items = []; }
+  add(text, t = Date.now()) {
+    text = text.trim();
+    if (text) this.items.push({ t, text });
+    this.items = this.items.filter((i) => t - i.t <= WINDOW_MS);
+  }
+  recent(now = Date.now()) {
+    return this.items.filter((i) => now - i.t <= WINDOW_MS).map((i) => i.text).join('\n').slice(-3000);
+  }
+  wordsSince(since) {
+    return this.items.filter((i) => i.t > since).reduce((n, i) => n + i.text.split(/\s+/).length, 0);
+  }
+  clear() { this.items = []; }
+}
+
+const object = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+
+// Runs every 30 seconds, so it uses the small, cheap model.
+export function topicRequest(text, current) {
+  return {
+    model: 'claude-haiku-5-5',
+    max_tokens: 2000,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: object({
+      change: { type: 'boolean', description: 'True only if the music should move to a new topic' },
+      topic: { type: 'string', description: 'The topic or mood in 2 to 6 words' },
+    }) } },
+    system: 'You help pick music for a board game night. You get a rough speech-to-text transcript of the last two minutes, oldest first. It has errors, people talking over each other, and sometimes lyrics from the music that is playing.\n\nDecide whether the table has moved to a topic or mood worth new music: something in the game, a story, a place, a film, a hobby, a big moment. Set change to false for a stray word, for routine talk about turns and rules, or when it is still close to the current topic. If there is no current topic, set change to true and use the best topic you can find. Weigh the latest lines most.',
+    messages: [{ role: 'user', content: `Current topic: ${current || 'none'}\n\n<transcript>\n${text}\n</transcript>` }],
+  };
+}
+
+// Runs only when new songs are needed, so it uses a model with better music knowledge.
+export function songsRequest(topic, text, { taste, used }) {
+  return {
+    model: 'claude-sonnet-5-5',
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: object({
+      songs: { type: 'array', items: object({ title: { type: 'string' }, artist: { type: 'string' } }) },
+    }) } },
+    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.',
+    messages: [{ role: 'user', content: [
+      `Topic: ${topic}`,
+      taste && `The host's music preferences: ${taste}`,
+      used.length && `Already suggested tonight, so pick others:\n${used.join('\n')}`,
+      text && `What was said, as rough speech-to-text:\n<transcript>\n${text}\n</transcript>`,
+    ].filter(Boolean).join('\n\n') }],
+  };
+}
+
+export function parseReply(body) {
+  if (body.stop_reason !== 'end_turn') throw new Error(`Claude gave no usable answer (${body.stop_reason}). Trying again soon.`);
+  return JSON.parse(body.content.find((b) => b.type === 'text').text);
+}
+
+export async function ask(key, request) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify(request),
+    signal: AbortSignal.timeout(30000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Claude: ${body.error?.message || res.status}`);
+  return parseReply(body);
+}
+
+// Is this search result really the song we asked for, not a random near miss?
+const norm = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/&/g, 'and')
+  .replace(/\(.*?\)|\[.*?\]| - .*$/g, '').replace(/^the /, '').replace(/[^\p{L}\p{N}]/gu, '');
+export function matches(song, track) {
+  const near = (a, b) => !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))));
+  return near(norm(song.title), norm(track.name)) && track.artists.some((a) => near(norm(song.artist), norm(a.name)));
+}
