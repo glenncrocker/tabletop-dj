@@ -20,11 +20,11 @@ globalThis.fetch = async (u, o = {}) => {
   if (u.includes('api/token')) return j({ access_token: 'A', refresh_token: 'R', expires_in: 360000 });
   if (u.includes('anthropic')) {
     const h = JSON.parse(o.body).model.includes('haiku'); asks[h ? 'h' : 's']++; n++;
-    const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band' }));
+    const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}` }));
     return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic } : { songs }) }] });
   }
   if (u.includes('/search')) { const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
-  if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[0], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
+  if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[b.offset.position], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
   if (u.endsWith('/me/player')) return item ? j({ is_playing: playing, item, progress_ms: progress }) : j(null, 204);
   if (u.includes('/devices')) return j({ devices: [{ id: 'd1', name: 'Living Room' }] });
   return j(null, 204);
@@ -62,6 +62,9 @@ progress = 199000; await step(5000); ok('continues with fresh songs', plays.leng
 $('lock').click(); const h = asks.h; await talk(); ok('keep topic stops judging', asks.h === h);
 $('say').value = 'robots'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(80);
 ok('typed topic plays at once', plays.length === 4 && $('topic').textContent === 'robots' && $('songs').children.length === 2);
+ok('reason shown for the current song and in the list', $('why').textContent === 'Because 1' && $('songs').children[1].textContent.includes('Because 2'));
+$('songs').children[1].querySelector('button').click(); await z();
+ok('tapping a title plays it', plays.length === 5 && item.uri === plays[4][1] && $('why').textContent === 'Because 2' && $('songs').children[1].className === 'playing');
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('listen').click(); ok('mic released', track.stopped); ok('stops and clears', $('heard').textContent === '' && $('status').textContent === 'Mic off');
 ok('no error at end', $('msg').hidden);

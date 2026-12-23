@@ -18,7 +18,7 @@ let set = null; // { topic, songs } playing now
 let pending = null; // { topic, songs, track } waiting for the song to end
 let nowUri = '', used = [];
 let locked = false, listening = false, busy = false, switching = false;
-let lastRead = 0, lastPoll = 0, wakeLock = null;
+let drawn = '', lastRead = 0, lastPoll = 0, wakeLock = null;
 
 function say(text) { $('msg').textContent = text || ''; $('msg').hidden = !text; $('settingsMsg').textContent = text || ''; }
 const guard = (fn) => async (...a) => { try { say(''); await fn(...a); } catch (e) { say(e.message || String(e)); } };
@@ -34,17 +34,18 @@ async function findSongs(topic, text) {
     const exact = await sp.searchTracks(`track:"${s.title}" artist:"${s.artist}"`);
     return exact.find(ok) || (await sp.searchTracks(`${s.title} ${s.artist}`)).find(ok);
   }));
-  const unique = [...new Map(found.filter(Boolean).map((t) => [t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name }])).values()];
+  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name, why: songs[i].why }]] : []))).values()];
   if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
   return unique;
 }
 
-async function play(next) {
+async function play(next, position = 0) {
   switching = true;
   try {
-    await sp.playSongs(next.songs.map((s) => s.uri), cfg.device);
+    await sp.playSongs(next.songs.map((s) => s.uri), cfg.device, position);
     set = { topic: next.topic, songs: next.songs };
-    nowUri = next.songs[0].uri;
+    nowUri = next.songs[position].uri;
+    $('track').textContent = next.songs[position].name;
     pending = null;
   } finally { switching = false; }
   lastPoll = Date.now() - 13000; // refresh the track name in a couple of seconds
@@ -168,9 +169,20 @@ $('sayForm').onsubmit = guard(async (e) => {
 function draw() {
   $('topic').textContent = set?.topic || 'Nothing yet';
   $('pending').textContent = pending ? `Next: ${pending.topic}, when this song ends` : '';
-  $('songs').replaceChildren(...((pending || set)?.songs || []).map((s) => {
-    const li = document.createElement('li');
-    li.textContent = `${s.name} - ${s.artist}`;
+  $('why').textContent = set?.songs.find((s) => s.uri === nowUri)?.why || '';
+  const list = pending || set;
+  const state = JSON.stringify([list?.songs, !!pending, nowUri]);
+  if (state === drawn) return; // rebuilding the list mid-tap would lose the tap
+  drawn = state;
+  $('songs').replaceChildren(...(list?.songs || []).map((s, i) => {
+    const li = document.createElement('li'), b = document.createElement('button'), why = document.createElement('div');
+    b.className = 'link';
+    b.textContent = `${s.name} - ${s.artist}`;
+    b.setAttribute('aria-label', `Play ${b.textContent}`);
+    b.onclick = guard(() => play(list, i));
+    why.className = 'small';
+    why.textContent = s.why || '';
+    li.append(b, why);
     li.classList.toggle('playing', !pending && s.uri === nowUri);
     return li;
   }));

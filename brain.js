@@ -40,9 +40,10 @@ export function songsRequest(topic, text, { taste, used }) {
     model: 'claude-sonnet-5-5',
     max_tokens: 4000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema: object({
-      songs: { type: 'array', items: object({ title: { type: 'string' }, artist: { type: 'string' } }) },
+      songs: { type: 'array', items: object({ title: { type: 'string' }, artist: { type: 'string' },
+        why: { type: 'string', description: 'Why this song, in one sentence of at most 20 words' } }) },
     }) } },
-    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.',
+    system: 'You are the DJ for a board game night. Suggest 8 real songs that fit the topic, best first. Make the link to the topic one people at the table would notice and enjoy: subject, title, film or game soundtrack, era, place or mood. Mix obvious picks with a few clever ones, and use a different artist each time. Only suggest songs you are sure exist and are likely to be on Spotify, with the exact title and main artist.\n\nFor each song, say why you picked it, as a DJ with a dry sense of humour would tell the table. Name the actual link: what someone said, or what in the song fits. When there is a transcript, point to the moment that prompted it, but do not invent things people said. Keep it kind, and do not quote lyrics.',
     messages: [{ role: 'user', content: [
       `Topic: ${topic}`,
       taste && `The host's music preferences: ${taste}`,
