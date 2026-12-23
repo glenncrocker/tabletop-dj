@@ -23,7 +23,7 @@ globalThis.fetch = async (u, o = {}) => {
     return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic } : { songs }) }] });
   }
   if (u.includes('/search')) { const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
-  if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[b.offset.position], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
+  if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[0], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
   if (u.endsWith('/me/player')) return item ? j({ is_playing: playing, item, progress_ms: progress }) : j(null, 204);
   if (u.includes('/devices')) return j({ devices: [{ id: 'd1', name: 'Living Room' }] });
   return j(null, 204);
@@ -53,7 +53,7 @@ $('say').value = 'robots'; $('sayForm').dispatchEvent(new w.Event('submit', { ca
 ok('typed topic plays at once', plays.length === 4 && $('topic').textContent === 'robots' && $('songs').children.length === 2);
 ok('reason shown for the current song and in the list', $('why').textContent === 'Because 1' && $('songs').children[1].textContent.includes('Because 2'));
 $('songs').children[1].querySelector('button').click(); await z();
-ok('tapping a title plays it', plays.length === 5 && item.uri === plays[4][1] && $('why').textContent === 'Because 2' && $('songs').children[1].className === 'playing');
+ok('tapping a title plays it', plays.length === 5 && item.uri === plays[3][1] && $('why').textContent === 'Because 2' && $('songs').children[1].className === 'playing');
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('claudeKey').value = ' new-key '; $('claudeKey').dispatchEvent(new w.Event('input'));
 ok('key saved as typed', JSON.parse(localStorage.getItem('tabletop-dj')).claudeKey === 'new-key' && $('keySaved').textContent.startsWith('Saved'));

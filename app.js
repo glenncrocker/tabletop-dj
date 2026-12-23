@@ -42,7 +42,7 @@ async function findSongs(topic, text) {
 async function play(next, position = 0) {
   switching = true;
   try {
-    await sp.playSongs(next.songs.map((s) => s.uri), cfg.device, position);
+    await sp.playSongs(next.songs.slice(position).map((s) => s.uri), cfg.device);
     set = { topic: next.topic, songs: next.songs };
     nowUri = next.songs[position].uri;
     $('track').textContent = next.songs[position].name;
