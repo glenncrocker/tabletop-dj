@@ -1,13 +1,14 @@
 import { Transcript, ask, topicRequest, songsRequest, matches } from './brain.js';
 import * as sp from './spotify.js';
-import { Listener, supported } from './listen.js';
+import { Listener as BrowserListener, supported } from './listen.js';
+import { Listener as PhoneListener } from './listen-on-phone.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'tabletop-dj';
 const READ_EVERY = 30000; // how often the conversation is judged
 const MIN_WORDS = 8; // ...but only if this many new words were heard
 
-let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', taste: '', clean: false };
+let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', taste: '', clean: false };
 try { cfg = { ...cfg, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { /* use defaults */ }
 cfg.clientId ||= 'c4eab5e8bfe747d1beab9b05affb6e1d'; // public by design: PKCE has no secret
 const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
@@ -101,11 +102,20 @@ async function judge() {
   });
 }
 
-const listener = new Listener({
+// Safari's own speech recognition is light and works. Chrome on iPhone blocks it,
+// so there the mic is recorded and transcribed on the phone instead.
+const onPhone = () => cfg.ears === 'phone' || (cfg.ears === 'auto' && (!supported || /CriOS|FxiOS|EdgiOS/.test(navigator.userAgent)));
+let listener = null;
+const listeners = {};
+const callbacks = {
   onText: (t) => { transcript.add(t); showHeard(); },
   onInterim: (t) => showHeard(t),
   onStatus: (t, fatal) => { $('status').textContent = t; if (fatal) { setListening(false); say(t); } },
-});
+};
+function pickListener() {
+  const k = onPhone() ? 'phone' : 'browser';
+  return (listeners[k] ||= new (k === 'phone' ? PhoneListener : BrowserListener)(callbacks));
+}
 function showHeard(interim = '') { $('heard').textContent = (transcript.recent().slice(-300) + ' ' + interim).trim(); }
 
 function setListening(on) {
@@ -123,14 +133,16 @@ $('listen').onclick = () => {
     $('status').textContent = 'Mic off'; draw();
     return;
   }
-  if (!supported) return say('This browser has no speech recognition. On iPhone, use Safari.');
+  if (!onPhone() && !supported) return say('This browser has no speech recognition. Choose "On this phone" in Settings.');
   try { needSetup(); } catch (e) { return say(e.message); }
   lastRead = Date.now();
   setListening(true);
+  listener = pickListener();
   listener.start(); // must run directly in the tap for iPhone to allow the mic
 };
 document.addEventListener('visibilitychange', () => {
   if (!listening) return;
+  if (listener.resume) { if (!document.hidden) { listener.resume(); wake(); } return; }
   if (document.hidden) listener.stop(); else { listener.start(); wake(); }
 });
 setInterval(() => { background(poll()); if (listening) background(judge()); }, 1000);
@@ -176,7 +188,7 @@ async function loadDevices() {
 $('openSettings').onclick = guard(async () => { $('settings').showModal(); if (sp.connected()) await loadDevices(); });
 $('closeSettings').onclick = () => $('settings').close();
 $('redirect').textContent = sp.REDIRECT;
-for (const k of ['clientId', 'claudeKey', 'device', 'when', 'taste']) {
+for (const k of ['clientId', 'claudeKey', 'device', 'when', 'ears', 'taste']) {
   $(k).value = cfg[k];
   $(k).onchange = () => { cfg[k] = $(k).value.trim(); save(); };
 }
