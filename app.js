@@ -9,6 +9,7 @@ const MIN_WORDS = 8; // ...but only if this many new words were heard
 
 let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', taste: '', clean: false };
 try { cfg = { ...cfg, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { /* use defaults */ }
+cfg.clientId ||= 'c4eab5e8bfe747d1beab9b05affb6e1d'; // public by design: PKCE has no secret
 const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
 
 const transcript = new Transcript();
