@@ -180,6 +180,14 @@ for (const k of ['clientId', 'claudeKey', 'device', 'when', 'taste']) {
   $(k).value = cfg[k];
   $(k).onchange = () => { cfg[k] = $(k).value.trim(); save(); };
 }
+function saveKey() {
+  cfg.claudeKey = $('claudeKey').value.trim();
+  save();
+  $('keySaved').textContent = cfg.claudeKey ? 'Saved in this browser' : 'No key saved';
+}
+$('claudeKey').oninput = saveKey;
+$('keyForm').onsubmit = (e) => { e.preventDefault(); saveKey(); $('claudeKey').blur(); };
+$('keySaved').textContent = cfg.claudeKey ? 'Saved in this browser' : 'No key saved';
 $('clean').checked = cfg.clean;
 $('clean').onchange = () => { cfg.clean = $('clean').checked; save(); };
 $('connect').onclick = guard(async () => {

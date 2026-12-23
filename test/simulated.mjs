@@ -52,6 +52,8 @@ $('lock').click(); const h = asks.h; await talk(); ok('keep topic stops judging'
 $('say').value = 'robots'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(80);
 ok('typed topic plays at once', plays.length === 4 && $('topic').textContent === 'robots' && $('songs').children.length === 2);
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
+$('claudeKey').value = ' new-key '; $('claudeKey').dispatchEvent(new w.Event('input'));
+ok('key saved as typed', JSON.parse(localStorage.getItem('tabletop-dj')).claudeKey === 'new-key' && $('keySaved').textContent.startsWith('Saved'));
 $('listen').click(); ok('stops and clears', $('heard').textContent === '' && $('status').textContent === 'Mic off');
 ok('no error at end', $('msg').hidden);
 process.exit(bad ? 1 : 0);

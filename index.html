@@ -39,7 +39,11 @@
 
     <h3>2. Claude</h3>
     <p class="small">Claude works out the topic and picks the songs. The key is kept only on this phone. Use a separate key with a low spend limit.</p>
-    <label>API key <input id="claudeKey" type="password" autocomplete="off"></label>
+    <form id="keyForm">
+      <input type="text" name="username" value="Tabletop DJ Claude key" autocomplete="username" readonly hidden>
+      <label>API key <input id="claudeKey" name="password" type="password" autocomplete="current-password"></label>
+      <button class="quiet">Save key</button> <span id="keySaved" class="small" role="status"></span>
+    </form>
 
     <h3>3. Music</h3>
     <label>What you like or want to avoid
