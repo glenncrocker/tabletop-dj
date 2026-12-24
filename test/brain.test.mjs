@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Transcript, matches, parseReply, songsRequest, realQuote } from '../brain.js';
+import { Transcript, matches, parseReply, songsRequest, realQuote, blocked } from '../brain.js';
 
 test('transcript forgets after two minutes', () => {
   const t = new Transcript();
@@ -34,4 +34,14 @@ test('keeps quotes that were heard, drops invented or partial-word ones', () => 
   assert.equal(realQuote('rob the bank', t), '');
   assert.equal(realQuote('rob the tr', t), '');
   assert.equal(realQuote('', t), '');
+});
+test('never-play list blocks artists and exact titles, not lookalikes', () => {
+  const t = (name, ...artists) => ({ name, artists });
+  assert.ok(blocked(t('Santa Claus Is Comin To Town - Live', 'Bruce Springsteen'), ['bruce springsteen']));
+  assert.ok(blocked(t('Duet', 'Someone', 'Bruce Springsteen'), ['no Springsteen']));
+  assert.ok(blocked(t('Last Christmas - Remastered', 'Wham!'), ['Last Christmas']));
+  assert.ok(blocked({ name: 'Halo', artist: 'Beyoncé' }, ['beyonce']));
+  assert.ok(!blocked(t('Take Me Home, Country Roads', 'John Denver'), ['country']));
+  assert.ok(!blocked(t('Crazy Train', 'Ozzy Osbourne'), ['Train']));
+  assert.ok(!blocked(t('Crazy', 'Strainer'), ['Train', '', 'sad songs']));
 });

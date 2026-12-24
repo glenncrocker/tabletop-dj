@@ -32,12 +32,12 @@ export class SongCache {
     this.#save();
   }
   // For Claude: what to avoid tonight, and what is ready to use without a search.
-  lists(clean) {
+  lists(clean, allowed = () => true) {
     const now = Date.now(), all = Object.entries(this.found).filter(([k, v]) => k.startsWith('clean|') === !!clean && now - v.t < WEEK).map(([, v]) => v);
     const done = (v) => now - (this.done[v.label] || 0) < NIGHT;
     return {
       avoid: [...new Set([...Object.keys(this.done).filter((l) => now - this.done[l] < NIGHT), ...all.filter((v) => !v.track).map((v) => v.label)])].slice(-120),
-      ready: all.filter((v) => v.track && !done(v)).map((v) => v.label).slice(-80),
+      ready: all.filter((v) => v.track && !done(v) && allowed(v.track)).map((v) => v.label).slice(-80),
     };
   }
 }

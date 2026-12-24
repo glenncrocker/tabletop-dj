@@ -1,4 +1,4 @@
-import { Transcript, ask, topicRequest, songsRequest, matches, realQuote } from './brain.js';
+import { Transcript, ask, topicRequest, songsRequest, matches, realQuote, blocked } from './brain.js';
 import { SongCache } from './cache.js';
 import * as sp from './spotify.js';
 import { Listener as BrowserListener, supported } from './listen.js';
@@ -10,7 +10,7 @@ const READ_EVERY = 30000; // how often the conversation is judged
 const SETTLE = 90000; // leave a newly chosen topic alone this long
 const MIN_WORDS = 8; // ...but only if this many new words were heard
 
-let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', theme: '', taste: '', clean: false };
+let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', theme: '', never: [], taste: '', clean: false };
 try { cfg = { ...cfg, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch { /* use defaults */ }
 cfg.clientId ||= 'c4eab5e8bfe747d1beab9b05affb6e1d'; // public by design: PKCE has no secret
 const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
@@ -30,24 +30,26 @@ const background = (p) => p.catch((e) => { if (!e.limited) say(e.message); }); /
 
 // ---- Finding and playing songs ----
 
+const allowed = (track) => !blocked(track, cfg.never);
+
 async function findSongs(topic, text) {
-  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, ...cache.lists(cfg.clean) }));
+  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, never: cfg.never, ...cache.lists(cfg.clean, allowed) }));
   const found = [];
   for (const s of songs.slice(0, 5)) { // one search each, paced in spotify.js
     try {
       let track = cache.get(s, cfg.clean);
       if (track === undefined) {
         const t = (await sp.searchTracks(`${s.title} ${s.artist}`)).find((x) => matches(s, x) && !(cfg.clean && x.explicit));
-        track = t ? { uri: t.uri, name: t.name, artist: t.artists[0].name } : null;
+        track = t ? { uri: t.uri, name: t.name, artist: t.artists[0].name, artists: t.artists.map((a) => a.name) } : null;
         cache.put(s, cfg.clean, track);
       }
-      found.push(track);
+      found.push(track && allowed(track) ? track : null);
     } catch (e) {
       if (!e.limited || !found.some(Boolean)) throw e;
       break; // told to stop: use what we have
     }
   }
-  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artist, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
+  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artist, artists: t.artists, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
   if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
   return unique;
 }
@@ -136,6 +138,37 @@ function setTheme(theme) {
   rethink = sp.connected() && !!cfg.claudeKey;
 }
 
+// Never-play list. Takes blocked songs out of what is lined up or playing too.
+async function setNever(list) {
+  cfg.never = list; save(); drawNever();
+  if (pending) {
+    pending.songs = pending.songs.filter(allowed);
+    if (!pending.songs.length) { pending = null; rethink = true; }
+  }
+  if (set && !set.songs.every(allowed)) {
+    const at = set.songs.findIndex((s) => s.uri === nowUri);
+    const rest = set.songs.slice(at + 1).filter(allowed);
+    const upcoming = set.songs.slice(at + 1).some((s) => !allowed(s));
+    if (at >= 0 && !allowed(set.songs[at])) {
+      if (pending) await play(pending);
+      else if (rest.length) await play({ ...set, songs: rest });
+      else { await sp.skip(cfg.device); rethink = true; }
+    } else if (at >= 0 && upcoming && !pending) {
+      if (rest.length) await line({ ...set, songs: rest }); else rethink = true;
+    }
+  }
+  draw();
+}
+function drawNever() {
+  $('neverList').replaceChildren(...cfg.never.map((n) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = `${n} ✕`;
+    b.setAttribute('aria-label', `Allow ${n} again`);
+    b.onclick = guard(() => setNever(cfg.never.filter((x) => x !== n)));
+    return b;
+  }));
+}
+
 async function judge() {
   if (busy || locked || sp.waitMs('search') || (pending && Date.now() - pendingAt < SETTLE) || Date.now() - lastRead < READ_EVERY || transcript.wordsSince(lastRead) < MIN_WORDS) return;
   lastRead = Date.now();
@@ -221,6 +254,13 @@ $('themeForm').onsubmit = (e) => { e.preventDefault(); setTheme($('theme').value
 $('theme').onchange = () => setTheme($('theme').value.trim());
 $('clearTheme').onclick = () => setTheme('');
 $('theme').value = cfg.theme;
+$('neverForm').onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const add = $('never').value.split(',').map((x) => x.trim()).filter(Boolean);
+  $('never').value = '';
+  if (add.length) await setNever([...new Set([...cfg.never, ...add])]);
+});
+drawNever();
 themeNote();
 
 function draw() {

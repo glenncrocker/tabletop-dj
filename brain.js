@@ -36,7 +36,7 @@ export function topicRequest(text, current) {
 }
 
 // Runs only when new songs are needed, so it uses a model with better music knowledge.
-export function songsRequest(topic, text, { theme, taste, avoid = [], ready = [] }) {
+export function songsRequest(topic, text, { theme, taste, never = [], avoid = [], ready = [] }) {
   return {
     model: 'claude-sonnet-5-5',
     max_tokens: 4000,
@@ -50,6 +50,7 @@ export function songsRequest(topic, text, { theme, taste, avoid = [], ready = []
       `Topic: ${topic}`,
       theme && `Theme for the night: ${theme}`,
       taste && `The host's music preferences: ${taste}`,
+      never.length && `Never play these, whatever the topic or theme. This covers artists, their other bands and covers of their songs, titles, styles and moods, whichever applies:\n${never.join('\n')}`,
       avoid.length && `Already played tonight or not on Spotify, so pick others:\n${avoid.join('\n')}`,
       ready.length && `Already looked up and not played yet. If any of these fits as well as a new idea would, prefer it and copy its title and artist exactly. Do not use one that is a weaker fit:\n${ready.join('\n')}`,
       text && `What was said, as rough speech-to-text:\n<transcript>\n${text}\n</transcript>`,
@@ -92,4 +93,15 @@ const norm = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').repl
 export function matches(song, track) {
   const near = (a, b) => !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))));
   return near(norm(song.title), norm(track.name)) && track.artists.some((a) => near(norm(song.artist), norm(a.name)));
+}
+
+// Hard block behind the "never play" list: an artist's name, or an exact title.
+// Anything broader, like a style, is up to Claude.
+const words = (s) => ` ${s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/&/g, ' and ').replace(/['’.]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+export function blocked(track, never) {
+  const title = words(track.name.replace(/ - .*$|\(.*?\)|\[.*?\]/g, ''));
+  return never.some((n) => {
+    const x = words(n.replace(/^(no|never|not|nothing by|anything by|songs by)\s+/i, ''));
+    return x.trim() && (title === x || (track.artists || [track.artist]).some((a) => words(a).includes(x)));
+  });
 }

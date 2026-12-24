@@ -85,6 +85,13 @@ ok('then recovers', $('topic').textContent === 'dragons' && $('limit').hidden &&
 const before = searches.length; repeat = n; $('say').value = 'dragons again'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
 ok('known songs play without searching', $('topic').textContent === 'dragons again' && searches.length === before);
 ok('Claude told what is played, missing and ready', /pick others:[^]*Tune\d+x1 - Band[^]*Tune\d+x3 - Fake[^]*looked up[^]*Tune\d+x2 - Band/.test(lastAsk));
+const now1 = plays.length, first = item.uri;
+$('never').value = 'Bruce Springsteen, Band'; $('neverForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z();
+ok('never list saved, shown and removable', JSON.parse(localStorage.getItem('tabletop-dj')).never.length === 2 && $('neverList').children.length === 2);
+repeat = 0; $('say').value = 'blocked'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
+ok('blocked artist never plays, Claude is told', plays.length === now1 && lastAsk.includes('Never play these') && lastAsk.includes('Bruce Springsteen') && !lastAsk.includes('Already looked up'));
+$('neverList').children[1].click(); await z(); $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
+ok('plays again once removed', plays.length === now1 + 1 && $('neverList').children.length === 1);
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('listen').click(); ok('mic released', track.stopped); ok('stops and clears', $('heard').textContent === '' && $('status').textContent === 'Mic off');
 ok('no error at end', $('msg').hidden);
