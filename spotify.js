@@ -46,8 +46,31 @@ async function token(params) {
   write({ clientId: auth.clientId, access: b.access_token, refresh: b.refresh_token || auth.refresh, expires: Date.now() + b.expires_in * 1000 });
 }
 
+// Spotify limits bursts and also total use, separately for search and the player.
+// When told to stop we stop, and remember it across reloads.
+const WAIT = 'tabletop-dj-wait';
+let waits = {};
+try { waits = JSON.parse(localStorage.getItem(WAIT)) || {}; } catch { /* none */ }
+const strikes = {};
+const kind = (path) => (path.startsWith('/search') ? 'search' : 'player');
+export const waitMs = (k) => Math.max(0, (waits[k] || 0) - Date.now());
+export const pretty = (ms) => (ms < 90000 ? `${Math.ceil(ms / 1000)} seconds` : ms < 5400000 ? `${Math.ceil(ms / 60000)} minutes` : `${Math.ceil(ms / 3600000)} hours`);
+function limitError(k) {
+  return Object.assign(new Error(`Spotify asked us to slow down. Try again in ${pretty(waitMs(k))}.`), { limited: true });
+}
+function hold(k, res, data) {
+  strikes[k] = (strikes[k] || 0) + 1;
+  // Browsers may not be allowed to read Retry-After, so have a growing guess ready.
+  const quota = data?.error?.reason === 'QUOTA_EXCEEDED';
+  const guess = Math.min(quota ? 7200 : 900, (quota ? 900 : 30) * 2 ** (strikes[k] - 1));
+  waits[k] = Date.now() + (Number(res.headers.get('retry-after')) || guess) * 1000 + 500;
+  localStorage.setItem(WAIT, JSON.stringify(waits));
+}
+
 async function api(method, path, body, retried = false) {
   if (!auth.refresh) throw new Error('Connect Spotify in Settings first.');
+  const k = kind(path);
+  if (waitMs(k)) throw limitError(k);
   if (Date.now() > auth.expires - 60000) {
     refreshing ||= token({ grant_type: 'refresh_token', refresh_token: auth.refresh }).finally(() => { refreshing = null; });
     await refreshing;
@@ -61,9 +84,10 @@ async function api(method, path, body, retried = false) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* some player calls return non-JSON */ }
+  if (res.status === 429) { hold(k, res, data); throw limitError(k); }
+  strikes[k] = 0;
   if (!res.ok) {
     if (res.status === 404 && path.startsWith('/me/player')) throw new Error('No Spotify player found. Open Spotify on the speaker or device you want, play anything for a second, then pick it here.');
-    if (res.status === 429) throw new Error('Spotify asked us to slow down. Try again shortly.');
     throw new Error('Spotify: ' + (data?.error?.message || res.status));
   }
   return data;
@@ -81,7 +105,13 @@ export async function playSongs(uris, id) {
   await api('PUT', '/me/player/play' + dev(id), { uris });
 }
 
+const SEARCH_GAP = 400;
+let lastSearch = Promise.resolve();
 export async function searchTracks(q) {
+  // Take turns, so searches never go out as a burst.
+  const turn = lastSearch;
+  lastSearch = turn.then(() => new Promise((done) => setTimeout(done, SEARCH_GAP)));
+  await turn;
   const r = await api('GET', '/search?' + new URLSearchParams({ q, type: 'track', limit: 5 }));
   return r.tracks.items.filter(Boolean);
 }

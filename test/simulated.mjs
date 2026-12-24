@@ -10,9 +10,10 @@ w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.close = 
 localStorage.setItem('tabletop-dj-spotify', JSON.stringify({ clientId: 'cid', verifier: 'v', state: 'st' }));
 localStorage.setItem('tabletop-dj', JSON.stringify({ clientId: 'cid', claudeKey: 'k' }));
 
+const real_now = Date.now.bind(Date);
 let now = 1e12; Date.now = () => now;
 let item = null, progress = 1000, playing = false, n = 0, topic = 'pirates', change = true;
-let lastAsk = '';
+let lastAsk = '', limited = false; const searches = [];
 const plays = [], asks = { h: 0, s: 0 };
 globalThis.fetch = async (u, o = {}) => {
   u = String(u);
@@ -24,7 +25,7 @@ globalThis.fetch = async (u, o = {}) => {
     const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}`, heard: i === 1 ? 'Three four, five' : 'words nobody said' }));
     return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic, trigger: `Talk of ${topic}` } : { songs }) }] });
   }
-  if (u.includes('/search')) { const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
+  if (u.includes('/search')) { searches.push(real_now()); if (limited) return new Response('{"error":{"status":429}}', { status: 429 }); const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
   if (u.includes('/player/play')) { const b = JSON.parse(o.body); plays.push(b.uris); item = { uri: b.uris[0], name: 'x', duration_ms: 200000 }; progress = 1000; playing = true; return j(null, 204); }
   if (u.endsWith('/me/player')) return item ? j({ is_playing: playing, item, progress_ms: progress }) : j(null, 204);
   if (u.includes('/devices')) return j({ devices: [{ id: 'd1', name: 'Living Room' }] });
@@ -37,31 +38,39 @@ await import(new URL('app.js', root)); globalThis.setInterval = real;
 
 const $ = (i) => document.getElementById(i), z = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 let bad = 0; const ok = (name, c) => { if (!c) bad++; console.log(c ? 'ok  ' : 'FAIL', name); };
-const step = async (ms) => { now += ms; tick(); await z(); };
+const step = async (ms) => { now += ms; tick(); await z(1500); };
 const talk = async () => { now += 10; recs.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'one two three four five six seven eight nine' }], { isFinal: true })] }); await step(31000); };
 
 await z(); ok('ready, no errors', $('msg').hidden);
 $('listen').click(); await talk();
 ok('first topic plays at once, wrong artist dropped', plays.length === 1 && plays[0].length === 2 && $('topic').textContent === 'pirates');
-topic = 'space'; await talk(); ok('shows trigger and the real quote only', $('trigger').textContent === 'Talk of pirates' && $('songs').textContent.includes('Because 1') && $('nextTrigger').textContent === 'Talk of space' && $('nowHeard').textContent.includes('Three four, five') && !document.body.textContent.includes('nobody said'));
+now += 60000; topic = 'space'; await talk(); ok('shows trigger and the real quote only', $('trigger').textContent === 'Talk of pirates' && $('songs').textContent.includes('Because 1') && $('nextTrigger').textContent === 'Talk of space' && $('nowHeard').textContent.includes('Three four, five') && !document.body.textContent.includes('nobody said'));
 ok('new topic waits', plays.length === 1 && $('pending').textContent.includes('space'));
-playing = false; progress = 198000; await step(5000); ok('paused: does not start', plays.length === 1);
-playing = true; await step(5000); ok('switches at song end', plays.length === 2 && $('topic').textContent === 'space');
+playing = false; progress = 198000; await step(31000); ok('paused: does not start', plays.length === 1);
+playing = true; await step(31000); ok('switches at song end', plays.length === 2 && $('topic').textContent === 'space');
 change = false; const s = asks.s; await talk(); ok('no change: no song call', asks.s === s && plays.length === 2);
-item = { ...item, uri: plays[1].at(-1) }; progress = 1000; await step(16000);
+item = { ...item, uri: plays[1].at(-1) }; progress = 1000; await step(31000);
 ok('last song: lines up more, same topic', asks.s === s + 1 && $('pending').textContent.includes('space') && plays.length === 2);
-progress = 199000; await step(5000); ok('continues with fresh songs', plays.length === 3 && plays[2][0] !== plays[1][0]);
+progress = 199000; await step(31000); ok('continues with fresh songs', plays.length === 3 && plays[2][0] !== plays[1][0]);
 $('lock').click(); const h = asks.h; await talk(); ok('keep topic stops judging', asks.h === h);
-$('say').value = 'robots'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(80);
+$('say').value = 'robots'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
 ok('typed topic plays at once', plays.length === 4 && $('topic').textContent === 'robots' && $('songs').children.length === 2);
 ok('reason shown for the current song and in the list', $('why').textContent === 'Because 1' && $('songs').children[1].textContent.includes('Because 2'));
 $('songs').children[1].querySelector('button').click(); await z();
 ok('tapping a title plays it', plays.length === 5 && item.uri === plays[3][1] && $('why').textContent === 'Because 2' && $('songs').children[1].className === 'playing');
 ok('no theme sent when none is set', !lastAsk.includes('Theme for the night'));
-$('theme').value = ' Christmas '; $('themeForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await step(1000); await z(80);
+$('theme').value = ' Christmas '; $('themeForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await step(1000); await z(1500);
 ok('theme finds new songs for the same topic', lastAsk.includes('Theme for the night: Christmas') && lastAsk.includes('Topic: robots') && $('pending').textContent.includes('robots') && plays.length === 5);
 ok('theme shown and saved', $('themeNote').textContent === 'Favouring: Christmas' && JSON.parse(localStorage.getItem('tabletop-dj')).theme === 'Christmas');
-$('clearTheme').click(); await step(1000); await z(80); ok('theme clears', !lastAsk.includes('Theme for the night') && $('clearTheme').hidden && $('theme').value === '');
+$('clearTheme').click(); await step(1000); await z(1500); ok('theme clears', !lastAsk.includes('Theme for the night') && $('clearTheme').hidden && $('theme').value === '');
+ok('one search per song, spaced out', searches.every((t, i) => !i || t - searches[i - 1] >= 300));
+limited = true; $('say').value = 'dragons'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
+const seen = searches.length, spent = asks.s; await step(1000);
+ok('told to slow down: says so', !$('limit').hidden && $('limit').textContent.includes('seconds') && $('msg').textContent.includes('slow down'));
+$('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
+ok('and really stops asking', searches.length === seen && asks.s === spent);
+limited = false; await step(40000); $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500); await step(1000);
+ok('then recovers', $('topic').textContent === 'dragons' && $('limit').hidden && $('msg').hidden);
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('claudeKey').value = ' new-key '; $('claudeKey').dispatchEvent(new w.Event('input'));
 ok('key saved as typed', JSON.parse(localStorage.getItem('tabletop-dj')).claudeKey === 'new-key' && $('keySaved').textContent.startsWith('Saved'));

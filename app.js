@@ -6,6 +6,7 @@ import { Listener as PhoneListener } from './listen-on-phone.js';
 const $ = (id) => document.getElementById(id);
 const STORE = 'tabletop-dj';
 const READ_EVERY = 30000; // how often the conversation is judged
+const SETTLE = 90000; // leave a newly chosen topic alone this long
 const MIN_WORDS = 8; // ...but only if this many new words were heard
 
 let cfg = { clientId: '', claudeKey: '', device: '', when: 'end', ears: 'auto', theme: '', taste: '', clean: false };
@@ -19,22 +20,26 @@ let pending = null; // { topic, songs, track } waiting for the song to end
 let nowUri = '', used = [];
 let locked = false, listening = false, busy = false, switching = false;
 let rethink = false; // the theme changed, so find new songs for the topic
-let drawn = '', lastRead = 0, lastPoll = 0, wakeLock = null;
+let drawn = '', lastRead = 0, nextPoll = 0, pendingAt = 0, wakeLock = null;
 
 function say(text) { $('msg').textContent = text || ''; $('msg').hidden = !text; $('settingsMsg').textContent = text || ''; }
 const guard = (fn) => async (...a) => { try { say(''); await fn(...a); } catch (e) { say(e.message || String(e)); } };
-const background = (p) => p.catch((e) => say(e.message));
+const background = (p) => p.catch((e) => { if (!e.limited) say(e.message); }); // limits have their own note
 
 // ---- Finding and playing songs ----
 
 async function findSongs(topic, text) {
   const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, used }));
+  const found = [];
+  for (const s of songs.slice(0, 5)) { // one search each, paced in spotify.js
+    try {
+      found.push((await sp.searchTracks(`${s.title} ${s.artist}`)).find((t) => matches(s, t) && !(cfg.clean && t.explicit)));
+    } catch (e) {
+      if (!e.limited || !found.some(Boolean)) throw e;
+      break; // told to stop: use what we have
+    }
+  }
   used = [...used, ...songs.map((s) => `${s.title} - ${s.artist}`)].slice(-120);
-  const found = await Promise.all(songs.slice(0, 8).map(async (s) => {
-    const ok = (t) => matches(s, t) && !(cfg.clean && t.explicit);
-    const exact = await sp.searchTracks(`track:"${s.title}" artist:"${s.artist}"`);
-    return exact.find(ok) || (await sp.searchTracks(`${s.title} ${s.artist}`)).find(ok);
-  }));
   const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
   if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
   return unique;
@@ -49,7 +54,7 @@ async function play(next, position = 0) {
     $('track').textContent = next.songs[position].name;
     pending = null;
   } finally { switching = false; }
-  lastPoll = Date.now() - 13000; // refresh the track name in a couple of seconds
+  nextPoll = Date.now() + 3000;
   draw();
 }
 
@@ -57,24 +62,33 @@ async function line(next) {
   if (cfg.when === 'now' && next.topic !== set?.topic) return play(next);
   const p = await sp.player();
   if (!set && !p?.is_playing) return play(next);
+  if (pending?.topic !== next.topic) pendingAt = Date.now();
   pending = { ...next, track: p?.item?.uri };
+  schedule(p);
   draw();
+}
+
+// Ask Spotify only when something is due: near the end of a song, or every 30 s.
+function schedule(p) {
+  const left = p?.is_playing && p.item ? p.item.duration_ms - p.progress_ms : Infinity;
+  nextPoll = Date.now() + Math.max(3000, Math.min(30000, pending ? left - 4000 : left + 1500));
 }
 
 // Follows the player, and makes a waiting change as the song runs out.
 async function poll() {
   if (!sp.connected() || document.hidden || switching) return;
-  if (Date.now() - lastPoll < (pending ? 4000 : 15000)) return;
-  lastPoll = Date.now();
+  if (Date.now() < nextPoll || sp.waitMs('player')) return;
+  nextPoll = Date.now() + 30000;
   const p = await sp.player();
   if (switching) return;
+  schedule(p);
   nowUri = p?.item?.linked_from?.uri || p?.item?.uri || '';
   $('track').textContent = p?.item ? `${p.is_playing ? '' : 'Paused: '}${p.item.name}` : '';
   draw();
   if (!p?.is_playing || !p.item) return; // someone paused: don't start music on them
   if (pending) {
     if (p.item.uri !== pending.track || p.item.duration_ms - p.progress_ms < 5000) await play(pending);
-  } else if (set && !busy && nowUri === set.songs.at(-1).uri) {
+  } else if (set && !busy && !sp.waitMs('search') && nowUri === set.songs.at(-1).uri) {
     await work(async () => { // last song of the set: line up more on the same topic
       const { topic, trigger } = set;
       const songs = await findSongs(topic, listening ? transcript.recent() : '');
@@ -93,7 +107,7 @@ function needSetup() {
 }
 
 async function applyTheme() {
-  if (!rethink || busy) return;
+  if (!rethink || busy || sp.waitMs('search')) return;
   rethink = false;
   const now = pending || set;
   if (!now) return;
@@ -103,7 +117,7 @@ async function applyTheme() {
       const songs = await findSongs(now.topic, listening ? transcript.recent() : '');
       if ((pending || set)?.topic === now.topic) await line({ topic: now.topic, trigger: now.trigger, songs });
     });
-  } finally { themeNote(); }
+  } catch (e) { rethink = !!e.limited; throw e; } finally { themeNote(); }
 }
 function themeNote() { $('themeNote').textContent = cfg.theme ? `Favouring: ${cfg.theme}` : ''; $('clearTheme').hidden = !cfg.theme; }
 function setTheme(theme) {
@@ -114,7 +128,7 @@ function setTheme(theme) {
 }
 
 async function judge() {
-  if (busy || locked || Date.now() - lastRead < READ_EVERY || transcript.wordsSince(lastRead) < MIN_WORDS) return;
+  if (busy || locked || sp.waitMs('search') || (pending && Date.now() - pendingAt < SETTLE) || Date.now() - lastRead < READ_EVERY || transcript.wordsSince(lastRead) < MIN_WORDS) return;
   lastRead = Date.now();
   await work(async () => {
     const text = transcript.recent();
@@ -168,7 +182,12 @@ document.addEventListener('visibilitychange', () => {
   if (listener.resume) { if (!document.hidden) { listener.resume(); wake(); } return; }
   if (document.hidden) listener.stop(); else { listener.start(); wake(); }
 });
-setInterval(() => { background(poll()); background(applyTheme()); if (listening) background(judge()); }, 1000);
+function limitNote() {
+  const ms = Math.max(sp.waitMs('search'), sp.waitMs('player'));
+  $('limit').textContent = ms ? `Spotify asked for a break. The current songs keep playing. New picks in about ${sp.pretty(ms)}.` : '';
+  $('limit').hidden = !ms;
+}
+setInterval(() => { limitNote(); background(poll()); background(applyTheme()); if (listening) background(judge()); }, 1000);
 
 $('lock').onclick = () => {
   locked = !locked;
@@ -177,12 +196,13 @@ $('lock').onclick = () => {
   $('lock').textContent = locked ? 'Keeping topic' : 'Keep this topic';
   draw();
 };
-$('skip').onclick = guard(async () => { if (pending) await play(pending); else await sp.skip(cfg.device); lastPoll = Date.now() - 13000; });
+$('skip').onclick = guard(async () => { if (pending) await play(pending); else await sp.skip(cfg.device); nextPoll = Date.now() + 2000; });
 $('sayForm').onsubmit = guard(async (e) => {
   e.preventDefault();
   const topic = $('say').value.trim();
   if (!topic) return;
   needSetup();
+  if (sp.waitMs('search')) throw new Error(`Spotify asked for a break. Try again in ${sp.pretty(sp.waitMs('search'))}.`);
   if (busy) throw new Error('Still finding songs. Try again in a few seconds.');
   $('pending').textContent = 'Finding songs...';
   try { await work(async () => play({ topic, trigger: 'You typed this one in.', songs: await findSongs(topic, '') })); $('say').value = ''; } finally { draw(); }

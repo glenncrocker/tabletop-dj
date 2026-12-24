@@ -4,6 +4,7 @@ main { max-width: 560px; margin: auto; padding: max(16px, env(safe-area-inset-to
 header { display: flex; justify-content: space-between; align-items: center; }
 h1 { font-size: 22px; margin: 0; } h2 { margin: 0; } h3 { margin: 28px 0 6px; }
 .small { font-size: 14px; color: #a99c8d; min-height: 1.4em; }
+#limit { border: 1px solid #6b5230; padding: 10px 12px; border-radius: 10px; }
 #msg { background: #4a2020; padding: 10px 12px; border-radius: 10px; }
 [hidden] { display: none !important; }
 #now { text-align: center; padding: 22px 0 14px; }
