@@ -36,7 +36,7 @@ export function topicRequest(text, current) {
 }
 
 // Runs only when new songs are needed, so it uses a model with better music knowledge.
-export function songsRequest(topic, text, { theme, taste, used }) {
+export function songsRequest(topic, text, { theme, taste, avoid = [], ready = [] }) {
   return {
     model: 'claude-sonnet-5-5',
     max_tokens: 4000,
@@ -50,7 +50,8 @@ export function songsRequest(topic, text, { theme, taste, used }) {
       `Topic: ${topic}`,
       theme && `Theme for the night: ${theme}`,
       taste && `The host's music preferences: ${taste}`,
-      used.length && `Already suggested tonight, so pick others:\n${used.join('\n')}`,
+      avoid.length && `Already played tonight or not on Spotify, so pick others:\n${avoid.join('\n')}`,
+      ready.length && `Already looked up and not played yet. If any of these fits as well as a new idea would, prefer it and copy its title and artist exactly. Do not use one that is a weaker fit:\n${ready.join('\n')}`,
       text && `What was said, as rough speech-to-text:\n<transcript>\n${text}\n</transcript>`,
     ].filter(Boolean).join('\n\n') }],
   };

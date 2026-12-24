@@ -13,7 +13,7 @@ localStorage.setItem('tabletop-dj', JSON.stringify({ clientId: 'cid', claudeKey:
 const real_now = Date.now.bind(Date);
 let now = 1e12; Date.now = () => now;
 let item = null, progress = 1000, playing = false, n = 0, topic = 'pirates', change = true;
-let lastAsk = '', limited = false; const searches = [];
+let lastAsk = '', limited = false, repeat = 0; const searches = [];
 const plays = [], asks = { h: 0, s: 0 };
 globalThis.fetch = async (u, o = {}) => {
   u = String(u);
@@ -22,7 +22,7 @@ globalThis.fetch = async (u, o = {}) => {
   if (u.includes('anthropic')) {
     const h = JSON.parse(o.body).model.includes('haiku'); asks[h ? 'h' : 's']++; n++;
     if (!h) lastAsk = JSON.parse(o.body).messages[0].content;
-    const songs = [1, 2, 3].map((i) => ({ title: `Tune${n}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}`, heard: i === 1 ? 'Three four, five' : 'words nobody said' }));
+    const m = repeat || n; const songs = [1, 2, 3].map((i) => ({ title: `Tune${m}x${i}`, artist: i === 3 ? 'Fake' : 'Band', why: `Because ${i}`, heard: i === 1 ? 'Three four, five' : 'words nobody said' }));
     return j({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(h ? { change, topic, trigger: `Talk of ${topic}` } : { songs }) }] });
   }
   if (u.includes('/search')) { searches.push(real_now()); if (limited) return new Response('{"error":{"status":429}}', { status: 429 }); const m = decodeURIComponent(u).match(/Tune\d+x\d/)[0]; return j({ tracks: { items: [null, { uri: 'spotify:track:' + m, name: m + ' - Live', artists: [{ name: 'Band' }] }] } }); }
@@ -71,6 +71,9 @@ $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z
 ok('and really stops asking', searches.length === seen && asks.s === spent);
 limited = false; await step(40000); $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500); await step(1000);
 ok('then recovers', $('topic').textContent === 'dragons' && $('limit').hidden && $('msg').hidden);
+const before = searches.length; repeat = n; $('say').value = 'dragons again'; $('sayForm').dispatchEvent(new w.Event('submit', { cancelable: true })); await z(1500);
+ok('known songs play without searching', $('topic').textContent === 'dragons again' && searches.length === before);
+ok('Claude told what is played, missing and ready', /pick others:[^]*Tune\d+x1 - Band[^]*Tune\d+x3 - Fake[^]*looked up[^]*Tune\d+x2 - Band/.test(lastAsk));
 $('openSettings').click(); await z(); ok('devices load', $('device').options.length === 2);
 $('claudeKey').value = ' new-key '; $('claudeKey').dispatchEvent(new w.Event('input'));
 ok('key saved as typed', JSON.parse(localStorage.getItem('tabletop-dj')).claudeKey === 'new-key' && $('keySaved').textContent.startsWith('Saved'));

@@ -1,4 +1,5 @@
 import { Transcript, ask, topicRequest, songsRequest, matches, realQuote } from './brain.js';
+import { SongCache } from './cache.js';
 import * as sp from './spotify.js';
 import { Listener as BrowserListener, supported } from './listen.js';
 import { Listener as PhoneListener } from './listen-on-phone.js';
@@ -17,7 +18,8 @@ const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
 const transcript = new Transcript();
 let set = null; // { topic, songs } playing now
 let pending = null; // { topic, songs, track } waiting for the song to end
-let nowUri = '', used = [];
+let nowUri = '';
+const cache = new SongCache();
 let locked = false, listening = false, busy = false, switching = false;
 let rethink = false; // the theme changed, so find new songs for the topic
 let drawn = '', lastRead = 0, nextPoll = 0, pendingAt = 0, wakeLock = null;
@@ -29,18 +31,23 @@ const background = (p) => p.catch((e) => { if (!e.limited) say(e.message); }); /
 // ---- Finding and playing songs ----
 
 async function findSongs(topic, text) {
-  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, used }));
+  const { songs } = await ask(cfg.claudeKey, songsRequest(topic, text, { theme: cfg.theme, taste: cfg.taste, ...cache.lists(cfg.clean) }));
   const found = [];
   for (const s of songs.slice(0, 5)) { // one search each, paced in spotify.js
     try {
-      found.push((await sp.searchTracks(`${s.title} ${s.artist}`)).find((t) => matches(s, t) && !(cfg.clean && t.explicit)));
+      let track = cache.get(s, cfg.clean);
+      if (track === undefined) {
+        const t = (await sp.searchTracks(`${s.title} ${s.artist}`)).find((x) => matches(s, x) && !(cfg.clean && x.explicit));
+        track = t ? { uri: t.uri, name: t.name, artist: t.artists[0].name } : null;
+        cache.put(s, cfg.clean, track);
+      }
+      found.push(track);
     } catch (e) {
       if (!e.limited || !found.some(Boolean)) throw e;
       break; // told to stop: use what we have
     }
   }
-  used = [...used, ...songs.map((s) => `${s.title} - ${s.artist}`)].slice(-120);
-  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artists[0].name, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
+  const unique = [...new Map(found.flatMap((t, i) => (t ? [[t.uri, { uri: t.uri, name: t.name, artist: t.artist, why: songs[i].why, heard: realQuote(songs[i].heard, text) }]] : []))).values()];
   if (!unique.length) throw new Error(`Found no songs on Spotify for "${topic}".`);
   return unique;
 }
@@ -51,6 +58,7 @@ async function play(next, position = 0) {
     await sp.playSongs(next.songs.slice(position).map((s) => s.uri), cfg.device);
     set = { topic: next.topic, trigger: next.trigger, songs: next.songs };
     nowUri = next.songs[position].uri;
+    cache.played(nowUri);
     $('track').textContent = next.songs[position].name;
     pending = null;
   } finally { switching = false; }
@@ -83,6 +91,7 @@ async function poll() {
   if (switching) return;
   schedule(p);
   nowUri = p?.item?.linked_from?.uri || p?.item?.uri || '';
+  if (p?.is_playing) cache.played(nowUri);
   $('track').textContent = p?.item ? `${p.is_playing ? '' : 'Paused: '}${p.item.name}` : '';
   draw();
   if (!p?.is_playing || !p.item) return; // someone paused: don't start music on them

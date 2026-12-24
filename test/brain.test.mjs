@@ -24,8 +24,8 @@ test('reply skips thinking blocks and refuses unfinished answers', () => {
   assert.throws(() => parseReply({ stop_reason: 'refusal', content: [] }));
 });
 test('song request carries taste and what was already suggested', () => {
-  const m = songsRequest('pirates', '', { taste: 'no country', used: ['A - B'] }).messages[0].content;
-  assert.match(m, /no country/); assert.match(m, /A - B/); assert.doesNotMatch(m, /<transcript>/);
+  const m = songsRequest('pirates', '', { taste: 'no country', avoid: ['A - B'], ready: ['C - D'] }).messages[0].content;
+  assert.match(m, /no country/); assert.match(m, /A - B/); assert.match(m, /C - D/); assert.doesNotMatch(m, /<transcript>/);
 });
 test('keeps quotes that were heard, drops invented or partial-word ones', () => {
   const t = "we should rob the train\nI've got two sheep";
