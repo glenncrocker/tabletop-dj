@@ -99,10 +99,11 @@ export const player = () => api('GET', '/me/player');
 export const skip = (id) => api('POST', '/me/player/next' + dev(id));
 
 export async function playSongs(uris, id) {
-  // Shuffle and repeat off first, so the best pick plays first. Some devices refuse these.
+  // Shuffle off, so the best pick plays first. Repeat the list, so if this page is
+  // asleep when it runs out, music carries on. Some devices refuse these.
   await api('PUT', '/me/player/shuffle?state=false' + dev(id, '&')).catch(() => {});
-  await api('PUT', '/me/player/repeat?state=off' + dev(id, '&')).catch(() => {});
   await api('PUT', '/me/player/play' + dev(id), { uris });
+  await api('PUT', '/me/player/repeat?state=context' + dev(id, '&')).catch(() => {});
 }
 
 const SEARCH_GAP = 400;

@@ -7,6 +7,7 @@ import { Listener as PhoneListener } from './listen-on-phone.js';
 const $ = (id) => document.getElementById(id);
 const STORE = 'tabletop-dj';
 const READ_EVERY = 30000; // how often the conversation is judged
+const TAIL = 12; // spare songs sent along, in case this page is asleep when the picks run out
 const SETTLE = 90000; // leave a newly chosen topic alone this long
 const MIN_WORDS = 8; // ...but only if this many new words were heard
 
@@ -16,11 +17,13 @@ cfg.clientId ||= 'c4eab5e8bfe747d1beab9b05affb6e1d'; // public by design: PKCE h
 const save = () => localStorage.setItem(STORE, JSON.stringify(cfg));
 
 const transcript = new Transcript();
-let set = null; // { topic, songs } playing now
+let set = null; // { topic, songs, tail } playing now; tail is spare songs behind the picks
 let pending = null; // { topic, songs, track } waiting for the song to end
 let nowUri = '';
 const cache = new SongCache();
 let locked = false, listening = false, busy = false, switching = false;
+let lastSeen = null; // { ends } when our music was last seen playing, null if paused or not ours
+let rescues = 0, refillAfter = 0;
 let rethink = false; // the theme changed, so find new songs for the topic
 let drawn = '', lastRead = 0, nextPoll = 0, pendingAt = 0, wakeLock = null;
 
@@ -41,7 +44,7 @@ async function findSongs(topic, text) {
       if (track === undefined) {
         const t = (await sp.searchTracks(`${s.title} ${s.artist}`)).find((x) => matches(s, x) && !(cfg.clean && x.explicit));
         track = t ? { uri: t.uri, name: t.name, artist: t.artists[0].name, artists: t.artists.map((a) => a.name) } : null;
-        cache.put(s, cfg.clean, track);
+        cache.put(s, cfg.clean, track, cfg.theme);
       }
       found.push(track && allowed(track) ? track : null);
     } catch (e) {
@@ -57,8 +60,11 @@ async function findSongs(topic, text) {
 async function play(next, position = 0) {
   switching = true;
   try {
-    await sp.playSongs(next.songs.slice(position).map((s) => s.uri), cfg.device);
-    set = { topic: next.topic, trigger: next.trigger, songs: next.songs };
+    const uris = next.songs.slice(position).map((s) => s.uri);
+    const tail = cache.spares(cfg.clean, cfg.theme, allowed, next.songs.map((s) => s.uri), TAIL);
+    await sp.playSongs([...uris, ...tail.map((s) => s.uri)], cfg.device);
+    set = { topic: next.topic, trigger: next.trigger, songs: next.songs, tail };
+    refillAfter = 0;
     nowUri = next.songs[position].uri;
     cache.played(nowUri);
     $('track').textContent = next.songs[position].name;
@@ -92,20 +98,62 @@ async function poll() {
   const p = await sp.player();
   if (switching) return;
   schedule(p);
-  nowUri = p?.item?.linked_from?.uri || p?.item?.uri || '';
-  if (p?.is_playing) cache.played(nowUri);
+  const at = findNow(p?.item);
+  nowUri = at >= 0 ? queue()[at].uri : p?.item?.uri || '';
   $('track').textContent = p?.item ? `${p.is_playing ? '' : 'Paused: '}${p.item.name}` : '';
   draw();
-  if (!p?.is_playing || !p.item) return; // someone paused: don't start music on them
-  if (pending) {
-    if (p.item.uri !== pending.track || p.item.duration_ms - p.progress_ms < 5000) await play(pending);
-  } else if (set && !busy && !sp.waitMs('search') && nowUri === set.songs.at(-1).uri) {
-    await work(async () => { // last song of the set: line up more on the same topic
-      const { topic, trigger } = set;
-      const songs = await findSongs(topic, listening ? transcript.recent() : '');
-      if (!pending && set?.topic === topic) await line({ topic, trigger, songs });
-    });
+  if (!p?.is_playing || !p.item) {
+    if (ranOut(p)) await keepGoing(); else lastSeen = null; // someone paused: leave it alone
+    return;
   }
+  cache.played(nowUri);
+  rescues = 0;
+  const left = p.item.duration_ms - p.progress_ms;
+  lastSeen = at >= 0 ? { ends: Date.now() + left } : null;
+  if (pending) {
+    if (p.item.uri !== pending.track || left < 5000) await play(pending);
+  } else if (at >= 0 && at >= set.songs.length - 2 && !busy && !sp.waitMs('search') && Date.now() > refillAfter) {
+    await refill();
+  }
+}
+
+const queue = () => (set ? [...set.songs, ...set.tail] : []);
+// Spotify may play another copy of a track, so fall back to its name and artist.
+function findNow(item) {
+  if (!item) return -1;
+  const q = queue(), uris = [item.uri, item.linked_from?.uri];
+  const i = q.findIndex((s) => uris.includes(s.uri));
+  return i >= 0 ? i : q.findIndex((s) => s.name === item.name && item.artists?.some((a) => a.name === s.artist));
+}
+
+// Near the end of the picks: add more on the same topic behind what is left.
+async function refill() {
+  const { topic, trigger } = set;
+  refillAfter = Date.now() + 120000; // if this fails, don't hammer
+  await work(async () => {
+    const fresh = await findSongs(topic, listening ? transcript.recent() : '');
+    if (pending || set?.topic !== topic) return;
+    const at = queue().findIndex((s) => s.uri === nowUri);
+    const rest = at < 0 ? [] : set.songs.slice(at + 1);
+    await line({ topic, trigger, songs: [...rest, ...fresh.filter((f) => f.uri !== nowUri && !rest.some((s) => s.uri === f.uri))] });
+  });
+}
+
+// Did our music run out, rather than someone pressing pause? A pause leaves the
+// song part-way through; running out leaves it at the start or the very end.
+function ranOut(p) {
+  if (!lastSeen || !set) return false;
+  if (!p?.item) return Date.now() > lastSeen.ends - 5000;
+  return p.progress_ms < 1500 || p.item.duration_ms - p.progress_ms < 3000;
+}
+async function keepGoing() {
+  if (busy) { nextPoll = Date.now() + 3000; return; }
+  if (++rescues > 3) { lastSeen = null; throw new Error('Spotify keeps stopping. Check the speaker, then tap a song to start again.'); }
+  nextPoll = Date.now() + 5000;
+  if (pending?.songs.length) return play(pending);
+  const { topic, trigger, songs } = set;
+  const spare = cache.spares(cfg.clean, cfg.theme, allowed, [nowUri], TAIL);
+  await play({ topic, trigger, songs: spare.length ? spare : songs });
 }
 
 // ---- Listening and judging ----
@@ -145,15 +193,14 @@ async function setNever(list) {
     pending.songs = pending.songs.filter(allowed);
     if (!pending.songs.length) { pending = null; rethink = true; }
   }
-  if (set && !set.songs.every(allowed)) {
-    const at = set.songs.findIndex((s) => s.uri === nowUri);
-    const rest = set.songs.slice(at + 1).filter(allowed);
-    const upcoming = set.songs.slice(at + 1).some((s) => !allowed(s));
-    if (at >= 0 && !allowed(set.songs[at])) {
+  if (set && !queue().every(allowed)) {
+    const q = queue(), at = q.findIndex((s) => s.uri === nowUri);
+    const rest = q.slice(at + 1).filter(allowed);
+    if (at >= 0 && !allowed(q[at])) {
       if (pending) await play(pending);
       else if (rest.length) await play({ ...set, songs: rest });
       else { await sp.skip(cfg.device); rethink = true; }
-    } else if (at >= 0 && upcoming && !pending) {
+    } else if (at >= 0 && !pending) {
       if (rest.length) await line({ ...set, songs: rest }); else rethink = true;
     }
   }
@@ -220,6 +267,7 @@ $('listen').onclick = () => {
   listener.start(); // must run directly in the tap for iPhone to allow the mic
 };
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) nextPoll = 0; // catch up straight away
   if (!listening) return;
   if (listener.resume) { if (!document.hidden) { listener.resume(); wake(); } return; }
   if (document.hidden) listener.stop(); else { listener.start(); wake(); }

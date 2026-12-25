@@ -29,3 +29,9 @@ test('survives broken storage', () => {
   c.put(a, false, { uri: 'u1' });
   assert.equal(c.get(a).uri, 'u1');
 });
+test('spares: same theme first, unplayed before played, none blocked or repeated', () => {
+  const c = new SongCache(store()), put = (n, theme) => c.put({ title: n, artist: 'X' }, false, { uri: n }, theme);
+  put('old', ''); put('xmas1', 'Christmas'); put('xmas2', 'Christmas'); put('bad', 'Christmas'); put('now', 'Christmas');
+  c.played('xmas1');
+  assert.deepEqual(c.spares(false, 'Christmas', (t) => t.uri !== 'bad', ['now'], 9).map((t) => t.uri), ['xmas2', 'xmas1', 'old']);
+});

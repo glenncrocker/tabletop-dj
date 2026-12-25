@@ -21,8 +21,8 @@ export class SongCache {
     const v = this.found[this.#key(song, clean)];
     return v && Date.now() - v.t < WEEK ? v.track : undefined;
   }
-  put(song, clean, track) {
-    this.found[this.#key(song, clean)] = { t: Date.now(), label: label(song), track };
+  put(song, clean, track, theme = '') {
+    this.found[this.#key(song, clean)] = { t: Date.now(), label: label(song), track, theme };
     this.#save();
   }
   played(uri) {
@@ -30,6 +30,18 @@ export class SongCache {
     if (!hits.length) return;
     for (const v of hits) this.done[v.label] = Date.now();
     this.#save();
+  }
+  // Songs to keep music going without a search: same theme first, then ones not
+  // played tonight (newest first), then the longest since played.
+  spares(clean, theme, allowed, skip, n) {
+    const now = Date.now(), seen = new Set(skip);
+    return Object.entries(this.found)
+      .filter(([k, v]) => k.startsWith('clean|') === !!clean && v.track && now - v.t < WEEK && allowed(v.track))
+      .map(([, v]) => ({ ...v, last: now - (this.done[v.label] || 0) < NIGHT ? this.done[v.label] : 0 }))
+      .sort((a, b) => ((b.theme || '') === theme) - ((a.theme || '') === theme) || a.last - b.last || b.t - a.t)
+      .map((v) => v.track)
+      .filter((t) => !seen.has(t.uri) && seen.add(t.uri))
+      .slice(0, n);
   }
   // For Claude: what to avoid tonight, and what is ready to use without a search.
   lists(clean, allowed = () => true) {
